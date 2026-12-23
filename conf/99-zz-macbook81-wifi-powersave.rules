@@ -1,0 +1,6 @@
+# /etc/udev/rules.d/99-zz-macbook81-wifi-powersave.rules
+#
+# MacBook8,1: Toggle BCM4350 Wi-Fi power_save on when unplugged and off on AC.
+ACTION=="change", SUBSYSTEM=="power_supply", ATTR{type}=="Mains|USB*", \
+  TEST=="/usr/local/bin/macbook81-wifi-powersave", \
+  RUN+="/usr/bin/systemd-run --no-block --collect /usr/local/bin/macbook81-wifi-powersave --delay"

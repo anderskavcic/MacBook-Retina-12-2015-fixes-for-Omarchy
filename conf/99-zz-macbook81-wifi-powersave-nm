@@ -1,0 +1,10 @@
+#!/bin/bash
+# /etc/NetworkManager/dispatcher.d/99-zz-macbook81-wifi-powersave
+#
+# Apply MacBook8,1 BCM4350 Wi-Fi power_save state whenever Wi-Fi comes up
+# (boot, reconnect, or resume from suspend/hibernate).
+
+[[ ${2:-} == "up" ]] || exit 0
+[[ -x /usr/local/bin/macbook81-wifi-powersave ]] || exit 0
+
+/usr/local/bin/macbook81-wifi-powersave --delay >/dev/null 2>&1 &

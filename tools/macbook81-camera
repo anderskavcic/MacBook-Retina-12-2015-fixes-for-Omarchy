@@ -1,0 +1,64 @@
+#!/bin/bash
+#
+# /usr/local/bin/macbook81-camera
+#
+# MacBook8,1: Toggle the Broadcom 1570 FaceTime HD camera driver (facetimehd)
+# on demand to save ~0.8-1.5 W of idle battery draw when not on a video call.
+#
+# On MacBook8,1, the camera (14e4:1570) lives at 0000:02:00.0 (NOT 03:00.0,
+# which is the Apple S1X NVMe SSD). Verified by PCI vendor:device ID before
+# writing power/control.
+
+set -euo pipefail
+
+pci_dev="/sys/bus/pci/devices/0000:02:00.0"
+
+verify_camera_pci() {
+  [[ -r $pci_dev/vendor && -r $pci_dev/device ]] || return 1
+  [[ "$(<"$pci_dev/vendor")" == "0x14e4" && "$(<"$pci_dev/device")" == "0x1570" ]]
+}
+
+status() {
+  if [[ -d /sys/module/facetimehd ]]; then
+    echo "facetimehd: loaded ($(ls /dev/video* 2>/dev/null | tr '\n' ' ' || echo 'no /dev/video*'))"
+  else
+    echo "facetimehd: unloaded (camera powered down)"
+  fi
+  if verify_camera_pci && [[ -r $pci_dev/power_state ]]; then
+    echo "PCI 02:00.0 (14e4:1570): state=$(<"$pci_dev/power_state") control=$(<"$pci_dev/power/control")"
+  fi
+}
+
+case "${1:-status}" in
+  on)
+    if verify_camera_pci && [[ -e $pci_dev/power/control ]]; then
+      if [[ -w $pci_dev/power/control ]]; then
+        echo on >"$pci_dev/power/control"
+      else
+        echo on | sudo tee "$pci_dev/power/control" >/dev/null
+      fi
+    fi
+    sudo modprobe facetimehd
+    status
+    ;;
+  off)
+    if [[ -d /sys/module/facetimehd ]]; then
+      sudo modprobe -r facetimehd
+    fi
+    if verify_camera_pci && [[ -e $pci_dev/power/control ]]; then
+      if [[ -w $pci_dev/power/control ]]; then
+        echo auto >"$pci_dev/power/control"
+      else
+        echo auto | sudo tee "$pci_dev/power/control" >/dev/null
+      fi
+    fi
+    status
+    ;;
+  status)
+    status
+    ;;
+  *)
+    echo "Usage: macbook81-camera [on|off|status]" >&2
+    exit 1
+    ;;
+esac

@@ -88,7 +88,9 @@ sudo install -m 0755 conf/macbook81-kbd-backlight /usr/lib/systemd/system-sleep/
 sudo rm -f /usr/lib/systemd/system-sleep/keyboard-backlight
 ```
 
-- **No reboot needed.** Restores the pre-sleep brightness level (stays `0` if suspended at `0`).
+- **No reboot needed.** Restores the pre-sleep brightness level (stays `0` if suspended at `0`)
+  and uses a private root-only `/run/omarchy-sleep-kbd-backlight` runtime directory (`0700`) so
+  `omarchy-brightness-keyboard` does not place its flock lockfile in shared `/tmp`.
 - Writes a brightness value only; never unbinds `applespi`, so wake-on-built-in-keyboard stays intact.
 
 ---
@@ -244,13 +246,25 @@ Full architecture, Arch/Omarchy installation steps, and rollback: **[AUDIO-INVES
 
 ---
 
-## 8. Performance Tuning (Core M-5Y31 + HD 5300 on 2304×1440)
+## 8. Performance & Battery Tuning (Core M-5Y31 + HD 5300 on 2304×1440)
 
 The `MacBook8,1` is a fanless 4.5W dual-core Broadwell-Y (`Core M-5Y31`, 24-EU `HD Graphics 5300`,
-8 GB RAM) driving a 2304×1440 Retina panel (integer scale `2`). Five targeted tweaks make desktop
-and browser usage noticeably snappier:
+8 GB RAM) driving a 2304×1440 Retina panel (integer scale `2`). These tweaks make everyday
+browsing and window switching snappier while cutting idle battery draw.
 
-1. **Power profiles per power source (native Omarchy):**
+### Quick setup (one script for system tweaks)
+
+Run [`tools/apply-optimizations.sh`](tools/apply-optimizations.sh) to apply items 4–7 below in
+one go (hard-gated to `MacBook8,1`, safe, reversible, and leaves Tailscale and 1Password
+untouched):
+
+```sh
+./tools/apply-optimizations.sh
+```
+
+### What each tweak does
+
+1. **Smarter CPU power profiles (native Omarchy):**
    `power-saver` (`EPP=power`) holds Core M clocks near ~500–700 MHz even when cool (`thermald`
    already manages heat safely):
    ```sh
@@ -286,13 +300,50 @@ and browser usage noticeably snappier:
    - **Chrome Memory Saver:** Omarchy 4.6.2 enables Memory Saver (`Balanced`) via
      `/etc/opt/chrome/policies/managed/omarchy-low-memory.json` (`MemorySaverModeSavings: 1`).
 
-4. **Optional — lower-latency `lzo-rle` zram compression:**
-   Omarchy's `95-omarchy-low-memory.conf` uses `zstd` on ≤16 GiB machines. Switching to `lzo-rle`
-   cuts swap CPU latency several-fold on the dual-core Broadwell-Y:
-   ```sh
-   sudo install -Dm644 conf/96-macbook81-zram.conf /etc/systemd/zram-generator.conf.d/96-macbook81-zram.conf
-   ```
-   *(Takes effect after reboot. Rollback: `sudo rm /etc/systemd/zram-generator.conf.d/96-macbook81-zram.conf`.)*
+4. **Faster compressed RAM swap (`lzo-rle` zram):**
+   Omarchy's `95-omarchy-low-memory.conf` uses `zstd` on ≤16 GiB machines.
+   [`conf/96-macbook81-zram.conf`](conf/96-macbook81-zram.conf) switches zram compression to
+   **`lzo-rle`**, cutting swap CPU latency several-fold on the dual-core Broadwell-Y *(takes
+   effect on next reboot)*.
+
+5. **On-demand FaceTime HD camera + PCI D3 sleep (~0.8–1.5 W battery saved):**
+   The `facetimehd` driver keeps the Broadcom 1570 ISP (`14e4:1570`, PCI **`0000:02:00.0`** on
+   `MacBook8,1`) awake in `D0` continuously even when unused.
+   - [`conf/macbook81-facetimehd-ondemand.conf`](conf/macbook81-facetimehd-ondemand.conf) prevents
+     `facetimehd` from auto-loading at boot.
+   - [`conf/99-zz-macbook81-camera-pm.rules`](conf/99-zz-macbook81-camera-pm.rules) sets
+     `power/control=auto` on `14e4:1570` so it can sleep when unloaded.
+   - [`tools/macbook81-camera`](tools/macbook81-camera) toggles the camera on demand (verifies
+     PCI ID `14e4:1570` at `02:00.0` before touching power control):
+     ```sh
+     macbook81-camera on       # load camera before a video call
+     macbook81-camera off      # unload and allow camera PCI sleep
+     macbook81-camera status   # check loaded state and PCI power state
+     ```
+   Compatible with Omarchy's `omarchy-system-sleep-facetimehd` hibernate guard.
+
+6. **Automatic Wi-Fi power saving on battery (~0.3–0.6 W battery saved):**
+   Omarchy's built-in `omarchy-network-wifi-powersave` only allowlists Intel and Qualcomm radios.
+   Verified on `MacBook8,1` (`wlp1s0`, BCM4350) via
+   [`tools/test-wifi-powersave.sh`](tools/test-wifi-powersave.sh) with `0%` packet loss
+   (`~7.0 ms` avg ping off vs `~18.2 ms` avg on).
+   - [`tools/macbook81-wifi-powersave`](tools/macbook81-wifi-powersave) sets `power_save on` on
+     battery and `power_save off` on AC.
+   - [`conf/99-zz-macbook81-wifi-powersave.rules`](conf/99-zz-macbook81-wifi-powersave.rules) and
+     [`conf/99-zz-macbook81-wifi-powersave-nm`](conf/99-zz-macbook81-wifi-powersave-nm) trigger it
+     automatically on AC plug/unplug, boot, reconnect, and resume.
+
+7. **Disable unused background services (`cups`, `avahi-daemon`, AT-SPI):**
+   If you don't use local printers, `.local` Bonjour discovery (not needed for LocalSend or
+   Tailscale), or screen readers, `apply-optimizations.sh` disables `cups`/`avahi-daemon` and
+   sets `export NO_AT_BRIDGE=1` in `~/.config/uwsm/env.d/20-macbook81-perf` (takes effect on next
+   login).
+   *(Rollback: `sudo systemctl enable --now cups.socket avahi-daemon.socket`, and remove
+   `~/.config/uwsm/env.d/20-macbook81-perf`.)*
+
+8. **Tip — avoid duplicate Electron apps on 8 GB RAM:**
+   Use Omarchy Chrome Web Apps (`omarchy webapp install`) instead of standalone Electron apps
+   (e.g. Slack) to share Chrome's existing engine and save ~350–500 MB RAM.
 
 ---
 

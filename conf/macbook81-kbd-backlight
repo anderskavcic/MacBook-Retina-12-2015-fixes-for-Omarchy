@@ -4,20 +4,25 @@
 #
 # MacBook8,1 (MacBook Retina 12-inch, Early 2015) on Omarchy 4.
 #
-# applespi registers the keyboard backlight as an LED class device but never
-# sets LED_CORE_SUSPENDRESUME, and applespi_suspend() turns off only the
-# caps-lock LED. Nothing in the kernel zeroes the backlight. Under S3 the
-# topcase would lose power and go dark anyway; under mem_sleep_default=s2idle
-# it stays powered, so the backlight stays lit for the whole suspend.
+# applespi registers the keyboard backlight as an LED class device
+# (spi::kbd_backlight) without LED_CORE_SUSPENDRESUME, and applespi_suspend()
+# turns off only the caps-lock LED. Nothing in the kernel zeroes the backlight.
+# Under S3 the topcase would lose power and go dark anyway; under
+# mem_sleep_default=s2idle it stays powered, so the backlight stays lit for
+# the whole suspend.
 #
-# Save + zero on the way down, restore on the way up. brightnessctl does both
-# via omarchy-brightness-keyboard, which also handles device discovery.
+# Save + zero on the way down, restore on the way up, reusing Omarchy's own
+# omarchy-brightness-keyboard helper with a private root-only runtime directory
+# under /run (so the helper does not place its flock lockfile in shared /tmp).
 #
 # This writes a brightness value only. It does NOT unbind applespi or unload
 # the module -- that is the harmful upstream hook, which destroys the wake
 # source. Wake-on-built-in-keyboard is unaffected.
 
-case "$1" in
-  pre)  /usr/bin/omarchy-brightness-keyboard --no-osd off ;;
-  post) /usr/bin/omarchy-brightness-keyboard --no-osd restore ;;
+state_dir=/run/omarchy-sleep-kbd-backlight
+install -d -m 0700 -o root -g root "$state_dir" || exit 0
+
+case "${1:-}" in
+  pre)  XDG_RUNTIME_DIR="$state_dir" /usr/bin/omarchy-brightness-keyboard --no-osd off ;;
+  post) XDG_RUNTIME_DIR="$state_dir" /usr/bin/omarchy-brightness-keyboard --no-osd restore ;;
 esac

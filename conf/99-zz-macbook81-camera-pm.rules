@@ -1,0 +1,5 @@
+# /etc/udev/rules.d/99-zz-macbook81-camera-pm.rules
+#
+# MacBook8,1: Let the Broadcom 1570 FaceTime HD camera (14e4:1570, at 0000:02:00.0)
+# enter PCI D3 low-power sleep when the facetimehd driver is not loaded.
+ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x14e4", ATTR{device}=="0x1570", ATTR{power/control}="auto"

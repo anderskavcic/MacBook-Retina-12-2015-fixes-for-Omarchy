@@ -42,7 +42,7 @@ Bluetooth (`hci0`), internal speakers (CS4208), NVMe suspend, and Broadwell-Y tu
 | **Hibernation (S4 `disk`)** | ✅ **Fixed & verified** | [`conf/omarchy-brcmfmac.conf`](conf/omarchy-brcmfmac.conf) — full S4 cycle verified; see [HIBERNATION-STATUS.md](HIBERNATION-STATUS.md) |
 | **Bluetooth (`BCM2E7C` / `hci0`)** | ✅ **Fixed & verified** | [`tools/bluetooth/install-bt-ssdc-uki.sh`](tools/bluetooth/install-bt-ssdc-uki.sh) + [`conf/macbook81-bt.conf`](conf/macbook81-bt.conf) + [`conf/bluetooth-restart.conf`](conf/bluetooth-restart.conf) — early-CPIO DSDT override + S4 `hci_uart` IRQ 21 guard |
 | **Internal speakers (CS4208 `106b:6400`)** | ✅ **Fixed & verified** | Arch/Omarchy DKMS port of `thomas-shirley/macbook8.1-speaker-driver` + PipeWire priority `1005` + cold-boot/resume recovery — verified with headphones, internal mic, BT A2DP, `s2idle`, and S4; see [AUDIO-INVESTIGATION.md](AUDIO-INVESTIGATION.md) |
-| **Performance tuning** | ⚡ **Documented & applied** | AC `performance` / battery `balanced`, Hyprland compositing off, Chrome GPU rasterization + H.264, optional `lzo-rle` zram |
+| **Performance tuning** | ⚡ **Documented & applied** | AC `performance` / battery `balanced`, Hyprland compositing off, Broadwell H.264 video decode, `lzo-rle` zram |
 
 ---
 
@@ -285,15 +285,12 @@ untouched):
    And in `~/.config/omarchy/shell.json`, raise `idle.screensaver` to `300` (matching `idle.lock`)
    to prevent the terminal screensaver animation from burning CPU while idle.
 
-3. **Chrome GPU rasterization + Broadwell H.264 video + Memory Saver:**
-   Omarchy runs Chrome on native Wayland with `intel-media-driver` (`iHD`, supports Broadwell
-   Gen8 H.264 decode). Append GPU rasterization and zero-copy to `~/.config/chrome-flags.conf`
-   (restart Chrome to apply):
-   ```
-   --enable-gpu-rasterization
-   --enable-zero-copy
-   --ignore-gpu-blocklist
-   ```
+3. **Chrome Broadwell H.264 video + Memory Saver:**
+   Omarchy already runs Chrome on native Wayland with `intel-media-driver` (`iHD`, supports
+   Broadwell Gen8 H.264 decode). Keep the stock `~/.config/chrome-flags.conf` — **do not** add
+   `--ignore-gpu-blocklist`, `--enable-gpu-rasterization`, or `--enable-zero-copy` (forcing
+   Broadwell HD 5300 off Chromium's GPU blocklist triggers `i915` `rcs0` GPU hangs and periodic
+   desktop freezes).
    - **YouTube / web video:** Intel HD 5300 hardware-decodes **H.264**, not VP9 or AV1. Install
      the **enhanced-h264ify** Chrome extension and block **AV1** + **VP9** (and optionally 60fps)
      so video stays on hardware H.264.
@@ -388,6 +385,9 @@ modinfo -n snd-hda-intel snd-hda-codec-cs420x snd-hda-codec-generic # .../update
   (`106b:6500`/`6600`), not `MacBook8,1` (`106b:6400`).
 - ❌ **Do not leave both `keyboard-backlight` and `macbook81-kbd-backlight` executable** in
   `/usr/lib/systemd/system-sleep/` — they run in parallel and race on hibernate.
+- ❌ **Do not add `--ignore-gpu-blocklist` / `--enable-gpu-rasterization` / `--enable-zero-copy`
+  to `~/.config/chrome-flags.conf`** — Broadwell HD 5300 (`i915`) is blocklisted for a reason
+  and hits repeated `rcs0` GPU hangs (`GPU HANG: ecode 8:1:...`) under Chrome.
 
 ---
 

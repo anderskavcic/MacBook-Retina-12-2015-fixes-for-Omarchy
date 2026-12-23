@@ -1,6 +1,0 @@
-[Unit]
-Description=Disable FaceTime HD camera (unload facetimehd + allow PCI sleep)
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/facetimehd-camera off

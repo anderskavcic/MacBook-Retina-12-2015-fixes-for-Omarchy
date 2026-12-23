@@ -33,7 +33,7 @@ Bluetooth (`hci0`), internal speakers (CS4208), NVMe suspend, and Broadwell-Y tu
 
 | Subsystem | Status | Notes |
 |---|---|---|
-| FaceTime HD camera | 📦 Works out of the box | `facetimehd-dkms` + firmware + hibernate unload guard |
+| FaceTime HD camera | 📦 Works out of the box | `facetimehd-dkms` + firmware + hibernate unload guard; optional on-demand top-bar toggle via [`omarchy-facetimehd-toggle`](https://github.com/anderskavcic/omarchy-facetimehd-toggle) |
 | Wi-Fi (BCM4350) | 📦 Works out of the box | Ensure [`conf/brcmfmac.conf`](conf/brcmfmac.conf) (`feature_disable=0x82000`) is present on older upgraded installs; 2015 firmware lacks WPA3/SAE |
 | **Built-in keyboard & touchpad** | ✅ **Fixed & verified** | [`conf/macbook81-spi-fix.conf`](conf/macbook81-spi-fix.conf) (`initcall_blacklist=dw_pci_driver_init`) |
 | **Suspend (`s2idle`)** | ✅ **Fixed & verified** | [`conf/macbook81-spi-fix.conf`](conf/macbook81-spi-fix.conf) (`mem_sleep_default=s2idle`); wakes on built-in keyboard |
@@ -320,10 +320,11 @@ untouched):
      macbook81-camera off      # unload and allow camera PCI sleep
      macbook81-camera status   # check loaded state and PCI power state
      ```
-   - **Optional top-bar toggle plugin:** [`tools/camera-plugin/install.sh`](tools/camera-plugin/install.sh)
-     installs a passwordless Omarchy bar toggle widget placed directly to the right of the Clock
-     (`centerEnd`), with a dimmed slashed camera icon when off and a highlighted camera icon when
-     on (auto-detects PCI `14e4:1570`, so it also works on `MacBook9,1`).
+   - **Optional top-bar toggle plugin:** [`omarchy-facetimehd-toggle`](https://github.com/anderskavcic/omarchy-facetimehd-toggle)
+     adds a one-click, passwordless Omarchy top-bar toggle widget directly to the right of the
+     Clock (`centerEnd`) with a dimmed slashed camera icon when off and a lit camera icon when on.
+     It auto-detects PCI `14e4:1570`, so the same standalone repo works on `MacBook8,1`,
+     `MacBook9,1`, and other Intel MacBooks on Omarchy.
    Compatible with Omarchy's `omarchy-system-sleep-facetimehd` hibernate guard.
 
 6. **Automatic Wi-Fi power saving on battery (~0.3–0.6 W battery saved):**

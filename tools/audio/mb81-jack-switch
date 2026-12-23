@@ -1,0 +1,84 @@
+#!/bin/bash
+# /usr/local/bin/mb81-jack-switch — MacBook8,1 (CS4208) headphone-jack watcher.
+#
+# - Plugged in: sets default sink to headphone analog output (playback.0.0).
+# - Unplugged:  debounces 0.3s (avoids half-inserted plug bounce), clears
+#               configured default so WirePlumber naturally picks Bluetooth A2DP
+#               (priority 1010) or internal speakers (priority 1005), and
+#               triggers mb81-audio-recover.service asynchronously so the
+#               CS4208 TDM speaker path recovers cleanly without stopping
+#               PipeWire or Bluetooth.
+set -u
+
+CARD_ID="${MB81_CARD_ID:-PCH}"
+HP_SINK="${MB81_HP_SINK:-alsa_output.pci-0000_00_1b.0.playback.0.0}"
+SPK_SINK="${MB81_SPK_SINK:-input.MacBook_Speaker}"
+
+log() { printf 'mb81-jack-switch: %s\n' "$*"; }
+
+card_index() {
+    awk -v id="$CARD_ID" '$0 ~ ("HDA Intel " id "$") {print $1; exit}' \
+        /proc/asound/cards
+}
+
+jack_numid() {
+    amixer -c "$1" controls 2>/dev/null \
+        | sed -n "s/numid=\([0-9]*\).*name='Headphone Jack'.*/\1/p" | head -1
+}
+
+jack_state() {
+    amixer -c "$1" cget numid="$2" 2>/dev/null \
+        | sed -n 's/.*: values=\(on\|off\).*/\1/p' | head -1
+}
+
+set_default() {
+    pw-metadata -n default 0 default.configured.audio.sink \
+        "{ \"name\": \"$1\" }" >/dev/null 2>&1
+}
+
+clear_default() {
+    pw-metadata -n default -d 0 default.configured.audio.sink >/dev/null 2>&1
+}
+
+apply() {
+    if [[ "$1" == on ]]; then
+        log "headphones plugged -> $HP_SINK"
+        set_default "$HP_SINK"
+    else
+        # Debounce 0.3s: slowly inserting a 3.5mm plug can briefly bounce on->off->on.
+        sleep 0.3
+        if [[ "$(jack_state "$CARD" "$NUMID")" == "on" ]]; then
+            log "unplug bounce ignored (headphones still plugged)"
+            set_default "$HP_SINK"
+            return
+        fi
+        log "headphones unplugged -> triggering mb81-audio-recover.service"
+        clear_default
+        systemctl start --no-block mb81-audio-recover.service || {
+            log "WARN: mb81-audio-recover.service trigger failed; falling back to wireplumber restart"
+            systemctl --user restart wireplumber
+        }
+    fi
+}
+
+CARD="$(card_index)"
+[[ -z "$CARD" ]] && { log "CS4208 card ($CARD_ID) not found; exiting"; exit 1; }
+NUMID="$(jack_numid "$CARD")"
+[[ -z "$NUMID" ]] && { log "Headphone Jack control not found on card $CARD; exiting"; exit 1; }
+log "watching card $CARD 'Headphone Jack' (numid=$NUMID)"
+
+last="$(jack_state "$CARD" "$NUMID")"
+case "$last" in
+    on) log "startup: headphones present -> $HP_SINK"; set_default "$HP_SINK" ;;
+    *)  log "startup: speakers -> $SPK_SINK";          clear_default ;;
+esac
+
+alsactl monitor "hw:$CARD" 2>/dev/null | while read -r _; do
+    s="$(jack_state "$CARD" "$NUMID")"
+    [[ -z "$s" || "$s" == "$last" ]] && continue
+    last="$s"
+    apply "$s"
+done
+
+log "alsactl monitor exited"
+exit 1

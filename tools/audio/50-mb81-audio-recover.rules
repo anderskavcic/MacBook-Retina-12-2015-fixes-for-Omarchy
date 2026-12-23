@@ -1,0 +1,13 @@
+// /etc/polkit-1/rules.d/50-mb81-audio-recover.rules
+//
+// Allow active local wheel users to trigger MacBook8,1 CS4208 audio recovery
+// without a password when unplugging 3.5mm headphones (mb81-jack-switch).
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" &&
+      action.lookup("unit") == "mb81-audio-recover.service" &&
+      action.lookup("verb") == "start" &&
+      subject.active && subject.local &&
+      subject.isInGroup("wheel")) {
+    return polkit.Result.YES;
+  }
+});

@@ -1,0 +1,8 @@
+# /etc/systemd/system/mb81-audio-recover.service
+[Unit]
+Description=MacBook8,1 CS4208 speaker recovery (on-demand / headphone unplug)
+
+[Service]
+Type=oneshot
+TimeoutStartSec=30s
+ExecStart=/usr/local/bin/mb81-resume-recover

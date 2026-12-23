@@ -1,0 +1,102 @@
+#!/bin/bash
+# /usr/local/bin/mb81-resume-recover
+#
+# Restore the MacBook8,1 CS4208 internal speakers after suspend/hibernate
+# resume or 3.5mm headphone unplug.
+#
+# Releases ONLY alsa_card.pci-0000_00_1b.0 via `pactl set-card-profile ... off`
+# so PipeWire, WirePlumber, browser playback, and Bluetooth A2DP stay alive
+# and uninterrupted. Falls back to stopping PipeWire only if 00:1b.0 remains
+# pinned by an open file descriptor.
+set -u
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ $EUID -ne 0 ]] && { echo "must be root: sudo $0"; exit 1; }
+
+U="${SUDO_USER:-}"
+if [[ -z "$U" || "$U" == "root" ]]; then
+    U="$(loginctl list-users --no-legend 2>/dev/null | awk '$1>=1000{print $2; exit}')"
+fi
+[[ -z "$U" ]] && { echo "FAIL: could not resolve a desktop user"; exit 1; }
+RT="/run/user/$(id -u "$U")"
+run_user(){ sudo -u "$U" XDG_RUNTIME_DIR="$RT" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=$RT/bus" "$@"; }
+PWUNITS="pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service"
+STOPPED_PW=0
+
+unload_hda() {
+    [[ -e /sys/bus/pci/devices/0000:00:03.0/driver ]] && \
+        echo 0000:00:03.0 > /sys/bus/pci/drivers/snd_hda_intel/unbind 2>/dev/null || true
+    rmmod snd_hda_codec_cs420x    2>/dev/null || true
+    rmmod snd_hda_codec_generic   2>/dev/null || true
+    rmmod snd_hda_codec_intelhdmi 2>/dev/null || true
+    rmmod snd_hda_codec_hdmi      2>/dev/null || true
+    modprobe -r snd_hda_intel     2>/dev/null || true
+}
+
+echo "=== mb81 audio recovery (user: $U) $(date -Is) ==="
+
+echo "=== 1/5: release PCH ALSA card (keeping PipeWire + Bluetooth alive) ==="
+run_user systemctl --user stop mb81-jack-switch.service 2>/dev/null || true
+run_user pactl set-card-profile alsa_card.pci-0000_00_1b.0 off 2>/dev/null || true
+run_user pactl set-card-profile alsa_card.pci-0000_00_03.0 off 2>/dev/null || true
+sleep 0.5
+
+echo "=== 2/5: unload HDA stack so 00:1b.0 sits UNOWNED ==="
+unload_hda
+sleep 0.5
+if [[ -e /sys/bus/pci/devices/0000:00:1b.0/driver ]]; then
+    echo "    card still held — falling back to temporary PipeWire stop"
+    run_user systemctl --user stop $PWUNITS 2>/dev/null || true
+    STOPPED_PW=1
+    sleep 1
+    unload_hda
+    sleep 1
+fi
+if [[ -e /sys/bus/pci/devices/0000:00:1b.0/driver ]]; then
+    echo "FAIL: 00:1b.0 still bound after unload"
+    (( STOPPED_PW )) && run_user systemctl --user start $PWUNITS 2>/dev/null || true
+    run_user systemctl --user start mb81-jack-switch.service 2>/dev/null || true
+    exit 1
+fi
+echo "    00:1b.0 unowned; PCH clock-gate window (2 s)..."
+sleep 2
+
+echo "=== 3/5: driverless heal — efi_recover.py (clears 0x1f latch + EFI replay) ==="
+MB81_VERIFY_TONE=0 python3 "$HERE/efi_recover.py" || {
+    echo "FAIL: efi_recover.py errored"
+    (( STOPPED_PW )) && run_user systemctl --user start $PWUNITS 2>/dev/null || true
+    exit 1
+}
+
+echo "=== 4/5: re-attach patched driver (no-reset + single_cmd) ==="
+modprobe snd_hda_codec_cs420x
+modprobe snd_hda_intel
+CODECF=''
+for _ in $(seq 1 20); do
+    CODECF=$(grep -l 'Cirrus Logic CS4208' /proc/asound/card*/codec#0 2>/dev/null | head -1)
+    [[ -n "$CODECF" ]] && break
+    sleep 0.5
+done
+if [[ -z "$CODECF" ]]; then
+    echo "FAIL: CS4208 did not re-enumerate under cs420x"
+    (( STOPPED_PW )) && run_user systemctl --user start $PWUNITS 2>/dev/null || true
+    exit 1
+fi
+CARD=$(echo "$CODECF" | grep -oP 'card\K[0-9]+')
+echo "    CS4208 = card $CARD (re-attached)"
+
+echo "=== 5/5: restore PCH ALSA card + jack-switch monitor ==="
+if (( STOPPED_PW )); then
+    run_user systemctl --user start $PWUNITS 2>/dev/null || true
+    sleep 3
+else
+    for _ in $(seq 1 16); do
+        run_user pactl list short cards 2>/dev/null | grep -q 'alsa_card\.pci-0000_00_1b\.0' && break
+        sleep 0.25
+    done
+    run_user pactl set-card-profile alsa_card.pci-0000_00_1b.0 on 2>/dev/null || true
+    sleep 0.5
+fi
+run_user systemctl --user start mb81-jack-switch.service 2>/dev/null || true
+echo "=== done (stopped_pw=$STOPPED_PW) ==="

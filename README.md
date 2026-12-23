@@ -40,7 +40,7 @@ Bluetooth (`hci0`), internal speakers (CS4208), NVMe suspend, and Broadwell-Y tu
 | **Keyboard backlight (sleep)** | ✅ **Fixed & verified** | [`conf/macbook81-kbd-backlight`](conf/macbook81-kbd-backlight) — verified across `s2idle` & S4 |
 | **NVMe suspend (`03:00.0`)** | ✅ **Fixed & verified** | [`conf/omarchy-nvme-suspend-fix.service`](conf/omarchy-nvme-suspend-fix.service) — retargets Omarchy's unit from Wi-Fi (`01:00.0`) to NVMe (`03:00.0`) |
 | **Hibernation (S4 `disk`)** | ✅ **Fixed & verified** | [`conf/omarchy-brcmfmac.conf`](conf/omarchy-brcmfmac.conf) — full S4 cycle verified; see [HIBERNATION-STATUS.md](HIBERNATION-STATUS.md) |
-| **Bluetooth (`BCM2E7C` / `hci0`)** | ✅ **Fixed & verified** | [`tools/bluetooth/install-bt-ssdc-uki.sh`](tools/bluetooth/install-bt-ssdc-uki.sh) + [`conf/bluetooth-restart.conf`](conf/bluetooth-restart.conf) — early-CPIO DSDT override in Limine UKI |
+| **Bluetooth (`BCM2E7C` / `hci0`)** | ✅ **Fixed & verified** | [`tools/bluetooth/install-bt-ssdc-uki.sh`](tools/bluetooth/install-bt-ssdc-uki.sh) + [`conf/macbook81-bt.conf`](conf/macbook81-bt.conf) + [`conf/bluetooth-restart.conf`](conf/bluetooth-restart.conf) — early-CPIO DSDT override + S4 `hci_uart` IRQ 21 guard |
 | **Internal speakers (CS4208 `106b:6400`)** | ✅ **Fixed & verified** | Arch/Omarchy DKMS port of `thomas-shirley/macbook8.1-speaker-driver` + PipeWire priority `1005` + cold-boot/resume recovery — verified with headphones, internal mic, BT A2DP, `s2idle`, and S4; see [AUDIO-INVESTIGATION.md](AUDIO-INVESTIGATION.md) |
 | **Performance tuning** | ⚡ **Documented & applied** | AC `performance` / battery `balanced`, Hyprland compositing off, Chrome GPU rasterization + H.264, optional `lzo-rle` zram |
 
@@ -168,13 +168,23 @@ so `dsdt.aml` is bundled into the uncompressed early CPIO of every Limine UKI au
 ```sh
 sudo pacman -S --needed acpica
 sudo bash tools/bluetooth/install-bt-ssdc-uki.sh
+sudo install -Dm755 tools/bluetooth/macbook81-system-sleep-bt /usr/local/bin/macbook81-system-sleep-bt
+for unit in systemd-hibernate systemd-hybrid-sleep systemd-suspend-then-hibernate; do
+  sudo install -Dm644 conf/macbook81-bt.conf "/etc/systemd/system/$unit.service.d/macbook81-bt.conf"
+done
 sudo install -Dm644 conf/bluetooth-restart.conf /etc/systemd/system/bluetooth.service.d/restart-on-failure.conf
 sudo systemctl daemon-reload
 sudo reboot
 ```
 
-- `conf/bluetooth-restart.conf` adds `Restart=on-failure` to `bluetooth.service` so `bluetoothd`
-  auto-recovers if BlueZ hits an A2DP race while PipeWire restarts on resume.
+- **Shared IRQ 21 S4 guard (`macbook81-bt.conf` + `macbook81-system-sleep-bt`):** `00:15.5`
+  (Bluetooth UART `ttyS4`) shares level-triggered **IRQ 21** with `00:15.4` (Apple SPI keyboard
+  and touchpad). Across S4 hibernation, leaving `hci_uart` bound can leave `00:15.5`'s PCI
+  `INTx+` asserted on wake, triggering `irq 21: nobody cared` and disabling IRQ 21 (which kills
+  both Bluetooth and the built-in keyboard/touchpad). Unloading **only `hci_uart`** before S4
+  (while keeping `8250_lpss` bound so ACPI `serdev` stays enumerated) prevents this cleanly.
+- `conf/bluetooth-restart.conf` adds `Restart=on-failure` to `bluetooth.service` as an extra
+  safety net.
 - Verify after reboot: `sudo bash tools/bluetooth/install-bt-ssdc-uki.sh --diagnose` (expect
   taint bit 8 set, `serial0-0` → `\_SB_.PCI0.URT0.BLTH`, `hci0` listed in `/sys/class/bluetooth`
   and `rfkill list`).
@@ -199,6 +209,13 @@ tarball cache instead of `wget`, `limine-update` instead of `update-initramfs`):
   **`Bluetooth A2DP (1010)`**, and clear `default.configured.audio.sink` (instead of pinning
   speakers) in `mb81-jack-switch` and `mb81-resume-recover`. That makes cold boots default to
   speakers while still auto-switching to Bluetooth whenever connected.
+- **Non-disruptive recovery & debounced headphone switching:** [`tools/audio/mb81-resume-recover`](tools/audio/mb81-resume-recover)
+  releases **only** `alsa_card.pci-0000_00_1b.0` (`pactl set-card-profile ... off`, `stopped_pw=0`)
+  instead of stopping PipeWire, so browser playback and Bluetooth A2DP never drop during sleep
+  resume or headphone unplug. [`tools/audio/mb81-jack-switch`](tools/audio/mb81-jack-switch)
+  debounces unplugs (`0.3s`) and triggers [`tools/audio/mb81-audio-recover.service`](tools/audio/mb81-audio-recover.service)
+  via [`tools/audio/50-mb81-audio-recover.rules`](tools/audio/50-mb81-audio-recover.rules) so
+  internal speakers return automatically after unplugging 3.5mm headphones.
 - **Muted EFI startup chime recovery:** if Apple's EFI startup chime is muted in NVRAM, install
   [`tools/audio/mb81-boot-recover`](tools/audio/mb81-boot-recover) and
   [`tools/audio/mb81-boot-recover.service`](tools/audio/mb81-boot-recover.service) so

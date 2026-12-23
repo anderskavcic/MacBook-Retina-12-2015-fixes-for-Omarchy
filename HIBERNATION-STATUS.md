@@ -32,11 +32,17 @@ done
 sudo systemctl daemon-reload
 ```
 
+3. **If you also enabled Bluetooth (`tools/bluetooth/install-bt-ssdc-uki.sh`):** install the S4
+   `hci_uart` guard (`tools/bluetooth/macbook81-system-sleep-bt` + `conf/macbook81-bt.conf`) so
+   `ttyS4` (`00:15.5`) shuts down cleanly before S4 and cannot latch `INTx+` on shared **IRQ 21**
+   (knocking out `applespi` keyboard/touchpad on `00:15.4`) after resuming from hibernation.
+
 - Keeps Omarchy's exact `omarchy-brcmfmac.conf` filename so a future upstream update overwrites it
   cleanly instead of running `omarchy-system-sleep-brcmfmac pre` twice.
 - **No `zram` swapoff and no `ARPT` wakeup toggle were required:** full S4 (`platform` mode)
-  powered off cleanly, stayed off, resumed into the desktop after LUKS unlock, reconnected Wi-Fi,
-  restored `zram0`, and recovered internal speakers via `mb81-resume-recover.service`.
+  powered off cleanly, stayed off, resumed into the desktop after LUKS unlock, reconnected Wi-Fi
+  and Bluetooth (with `IRQ 21` calm), restored `zram0`, and recovered internal speakers via
+  `mb81-resume-recover.service` (`stopped_pw=0`).
 - Once verified on your machine, you can remove the earlier critical-battery workaround if you had
   installed it:
   ```sh

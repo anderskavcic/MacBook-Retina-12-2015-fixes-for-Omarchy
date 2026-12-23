@@ -1,0 +1,34 @@
+#!/bin/bash
+# /usr/local/bin/macbook81-system-sleep-bt
+#
+# MacBook8,1: unload hci_uart (NOT 8250_lpss) before S4 hibernation so ttyS4
+# (PCI 00:15.5) closes cleanly and cannot leave PCI INTx+ latched on shared
+# IRQ 21 after hibernate resume (which would trigger "irq 21: nobody cared"
+# and disable IRQ 21, knocking out applespi keyboard/touchpad on 00:15.4).
+#
+# Keeping 8250_lpss bound preserves the ACPI serdev device (serial0-0 / BCM2E7C)
+# so modprobe hci_uart rebinds cleanly on resume.
+set -u
+
+STATE=/run/lock/macbook81-bt.unloaded
+
+case "${1:-}" in
+  pre)
+    rm -f "$STATE"
+    [[ -d /sys/module/hci_uart ]] || exit 0
+    systemctl stop bluetooth.service 2>/dev/null || true
+    if modprobe -r hci_uart 2>/dev/null; then
+      touch "$STATE"
+    else
+      echo "macbook81-system-sleep-bt: warning: could not unload hci_uart" >&2
+    fi
+    ;;
+  post)
+    if [[ -e "$STATE" ]]; then
+      modprobe hci_uart 2>/dev/null || echo "macbook81-system-sleep-bt: failed to reload hci_uart" >&2
+      rm -f "$STATE"
+      systemctl start bluetooth.service 2>/dev/null || true
+    fi
+    ;;
+esac
+exit 0

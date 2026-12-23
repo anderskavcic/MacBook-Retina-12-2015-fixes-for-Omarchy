@@ -45,11 +45,20 @@ adapted for Arch Linux / Omarchy DKMS:
      device 1, exposes device 2 as 4ch S16LE 44.1 kHz `MacBook_Speaker_Raw`, and keeps device 0
      playback (headphones) and capture (internal mic).
 4. **Services:**
-   - `mb81-jack-switch.service` (user) — auto-switches between headphones and internal speakers on
-     headphone plug/unplug (restarting WirePlumber on unplug to reclaim a clean HDA stream tag).
-   - `mb81-resume-recover.service` (system) — runs `efi_recover.py` (driverless D3hot→D0 + EFI
-     replay) after every `s2idle` suspend or S4 hibernate resume, clearing `coef 0x1f` to `0x0000`
-     and restoring speakers automatically.
+   - [`tools/audio/mb81-jack-switch`](tools/audio/mb81-jack-switch) (`mb81-jack-switch.service`,
+     user) — watches the ALSA `Headphone Jack` control, debounces unplugs (`0.3s`) to ignore
+     half-inserted plug bounce, clears the configured default, and triggers
+     `mb81-audio-recover.service` asynchronously via
+     [`tools/audio/50-mb81-audio-recover.rules`](tools/audio/50-mb81-audio-recover.rules) so
+     speakers always return cleanly after unplugging headphones (on kernel `7.3.10`, opening and
+     closing `playback.0.0` puts pin `0x10` into D3 and requires a full `efi_recover.py` cycle
+     rather than a WirePlumber restart alone).
+   - [`tools/audio/mb81-resume-recover`](tools/audio/mb81-resume-recover)
+     (`mb81-resume-recover.service` + [`tools/audio/mb81-audio-recover.service`](tools/audio/mb81-audio-recover.service),
+     system) — releases **only** `alsa_card.pci-0000_00_1b.0` via
+     `pactl set-card-profile ... off` (`stopped_pw=0`) so PipeWire, browser streams, and Bluetooth
+     A2DP stay alive uninterrupted while `efi_recover.py` runs D3hot→D0 + EFI replay (`coef 0x1f = 0x0000`).
+     Falls back to stopping PipeWire only if the PCI device stays pinned.
    - [`tools/audio/mb81-boot-recover.service`](tools/audio/mb81-boot-recover.service) +
      [`tools/audio/mb81-boot-recover`](tools/audio/mb81-boot-recover) (system) — runs
      `efi_recover.py` once before login (`Before=display-manager.service`) so **cold boots play
@@ -114,7 +123,9 @@ Test interactively:
 sudo systemctl disable --now mb81-resume-recover.service mb81-boot-recover.service
 systemctl --user disable --now mb81-jack-switch.service
 sudo rm -f /etc/systemd/system/mb81-resume-recover.service \
+           /etc/systemd/system/mb81-audio-recover.service \
            /etc/systemd/system/mb81-boot-recover.service \
+           /etc/polkit-1/rules.d/50-mb81-audio-recover.rules \
            /etc/systemd/user/mb81-jack-switch.service \
            /usr/local/bin/mb81-resume-recover /usr/local/bin/mb81-boot-recover \
            /usr/local/bin/efi_recover.py /usr/local/bin/mb81-jack-switch \

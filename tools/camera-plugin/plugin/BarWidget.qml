@@ -52,6 +52,7 @@ BarWidget {
     // Material Design video / video_off glyphs (U+F0567 / U+F0568)
     text: root.cameraOn ? "󰕧" : "󰕨"
     active: root.cameraOn
+    useActiveColor: false
     dimmed: !root.cameraOn
     tooltipText: root.toggling
       ? strings.t("tooltip.toggling")

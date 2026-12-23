@@ -403,6 +403,7 @@ modinfo -n snd-hda-intel snd-hda-codec-cs420x snd-hda-codec-generic # .../update
   building on **Shawn3DB**, **davidjo** (`snd_hda_macbookpro`), and **leifliddy** (`macbook12-audio-driver`).
 - `omarchy-system-sleep-brcmfmac` hibernate guard by **Omarchy** (extended here from
   `MacBookPro12,1` to `MacBook8,1`).
+- Built with **Google Gemini Neon**.
 
 ## Licence
 

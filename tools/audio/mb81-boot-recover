@@ -1,0 +1,33 @@
+#!/bin/bash
+# /usr/local/bin/mb81-boot-recover
+#
+# Run efi_recover.py once at boot before PipeWire starts, so MacBook8,1
+# internal speakers play immediately even when Apple's EFI startup chime is
+# muted in NVRAM.
+set -u
+
+[[ $EUID -eq 0 ]] || exit 1
+[[ -f /usr/local/bin/efi_recover.py ]] || exit 0
+[[ -d /sys/bus/pci/devices/0000:00:1b.0 ]] || exit 0
+
+echo "=== mb81 boot recovery $(date -Is) ==="
+[[ -e /sys/bus/pci/devices/0000:00:03.0/driver ]] && \
+    echo 0000:00:03.0 > /sys/bus/pci/drivers/snd_hda_intel/unbind 2>/dev/null || true
+rmmod snd_hda_codec_cs420x    2>/dev/null || true
+rmmod snd_hda_codec_generic   2>/dev/null || true
+rmmod snd_hda_codec_intelhdmi 2>/dev/null || true
+rmmod snd_hda_codec_hdmi      2>/dev/null || true
+modprobe -r snd_hda_intel     2>/dev/null || true
+sleep 1
+
+if [[ -e /sys/bus/pci/devices/0000:00:1b.0/driver ]]; then
+    echo "mb81-boot-recover: 00:1b.0 still bound, skipping" >&2
+    exit 0
+fi
+
+sleep 2
+MB81_VERIFY_TONE=0 python3 /usr/local/bin/efi_recover.py || echo "mb81-boot-recover: efi_recover.py failed" >&2
+modprobe snd_hda_codec_cs420x || true
+modprobe snd_hda_intel || true
+echo "=== mb81 boot recovery done ==="
+exit 0

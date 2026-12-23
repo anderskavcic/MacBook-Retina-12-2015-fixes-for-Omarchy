@@ -1,0 +1,15 @@
+# /etc/systemd/system/omarchy-nvme-suspend-fix.service
+#
+# MacBook8,1: Omarchy's installer writes 0000\:01\:00.0 (which is the NVMe SSD
+# on MacBook9,1/10,1, and also triggers a systemd unknown-escape warning).
+# On MacBook8,1, 0000:01:00.0 is the Broadcom BCM4350 Wi-Fi card and the Apple
+# S1X NVMe controller (106b:2001) lives at 0000:03:00.0.
+[Unit]
+Description=Omarchy NVMe Suspend Fix for MacBook8,1 (Apple S1X NVMe at 0000:03:00.0)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo 0 > /sys/bus/pci/devices/0000:03:00.0/d3cold_allowed'
+
+[Install]
+WantedBy=multi-user.target

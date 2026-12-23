@@ -12,7 +12,8 @@ Applies two kernel parameters that make the built-in keyboard, touchpad and susp
 ## Scope
 
 - **In scope:** built-in keyboard, touchpad, suspend (s2idle), and the keyboard backlight during
-  suspend, on **Omarchy 4** with **limine + UKI**.
+  suspend, on **MacBook8,1 (MacBook Retina 12-inch, Early 2015, A1534)** running **Omarchy 4**
+  (verified through **Omarchy 4.6.2**, kernel `7.3.10-6-omarchy`) with **limine + UKI**.
 - **Out of scope — do not attempt, even if asked as part of this skill:**
   - **Wi-Fi.** It works out of the box. Its only limitation (no WPA3/SAE) is fixed router-side.
   - **Hibernation.** Known broken on this model, costs forced power-offs. See the repo README.
@@ -64,8 +65,9 @@ ls -l /usr/lib/systemd/system-sleep/   # macbook81-kbd-backlight present and 075
 - `macbook81-kbd-backlight` present and mode `0755` → the backlight fix is applied. Present but
   mode `0644` → it is **inert**; `systemd-sleep` runs only executables and skips the rest silently.
   Fix the mode, do not rewrite the file.
-- Omarchy's own `keyboard-backlight` hook is normally mode `0644` and hibernate-only. Leave it
-  alone. It is inert and harmless, and ours supersedes it.
+- Omarchy's own `keyboard-backlight` hook is hibernate-only and on Omarchy 4.6.x is installed mode
+  `0755`. If present and executable, remove it once `macbook81-kbd-backlight` is installed —
+  `systemd-sleep` runs hooks in parallel, so leaving both executable causes a race on hibernate.
 
 ---
 
@@ -147,7 +149,8 @@ Why it is needed: `applespi` registers the backlight LED without `LED_CORE_SUSPE
 From a clone of this repo (path is relative to the repo root):
 
 ```sh
-sudo install -m 0755 conf/macbook81-kbd-backlight /usr/lib/systemd/system-sleep/
+sudo install -m 0755 conf/macbook81-kbd-backlight /usr/lib/systemd/system-sleep/macbook81-kbd-backlight
+sudo rm -f /usr/lib/systemd/system-sleep/keyboard-backlight
 ```
 
 If the repo file is unavailable, write the hook inline — same mode, same name:

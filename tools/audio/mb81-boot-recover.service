@@ -1,0 +1,13 @@
+# /etc/systemd/system/mb81-boot-recover.service
+[Unit]
+Description=MacBook8,1 CS4208 cold-boot EFI clock/amp recovery
+After=systemd-udev-settle.service
+Before=display-manager.service sound.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=30s
+ExecStart=/usr/local/bin/mb81-boot-recover
+
+[Install]
+WantedBy=multi-user.target

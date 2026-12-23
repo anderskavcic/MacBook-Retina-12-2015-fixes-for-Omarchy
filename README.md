@@ -1,225 +1,335 @@
-# Fixes for MacBook 12" on Omarchy 4
+# Fixes for MacBook 12" Early 2015 (MacBook8,1 / A1534) on Omarchy 4.6.2
 
-Getting the **12-inch Retina MacBook** (MacBook8,1) fully working on **Omarchy 4**: built-in keyboard,
-touchpad, and suspend. Two kernel parameters and one small sleep hook.
+Hardware fixes, configuration drop-ins, and performance tuning for getting the
+**12-inch Retina MacBook (Early 2015, `MacBook8,1`, Model A1534)** fully working on **Omarchy 4.6.2+**:
+built-in keyboard & touchpad, suspend (`s2idle`), keyboard backlight, hibernation (S4),
+Bluetooth (`hci0`), internal speakers (CS4208), NVMe suspend, and Broadwell-Y tuning.
 
-## The machine
+## Target Hardware
 
 | | |
 |---|---|
-| Model | **MacBook8,1** — MacBook (Retina, 12-inch, Early 2015) |
-| Board ID | `Mac-BE0E8AC46FE800CC` |
-| CPU | Intel Core M-5Y31 (Broadwell-Y), 2C/4T |
-| RAM / SSD | 8 GB · Apple SSD AP0256H 256 GB (NVMe) |
-| GPU | Intel HD Graphics 5300 |
-| Topcase | Apple SPI `APP000D` via Intel Wildcat Point-LP GSPI `00:15.4` |
-| Wi-Fi | Broadcom BCM4350 `14e4:43a3` |
-| Boot ROM | `481.0.0.0.0` |
+| **Model** | **MacBook8,1** — MacBook (Retina, 12-inch, Early 2015, Model A1534) |
+| **Board ID** | `Mac-BE0E8AC46FE800CC` |
+| **CPU** | Intel Core M-5Y31 (Broadwell-Y), 2C/4T |
+| **RAM / SSD** | 8 GB · Apple S1X NVMe 256 GB (`106b:2001`) at **`03:00.0`** |
+| **GPU** | Intel HD Graphics 5300 (`8086:161e`) |
+| **Topcase** | Apple SPI `APP000D` via Wildcat Point-LP GSPI (`8086:9ce6`) at **`00:15.4`** |
+| **Bluetooth** | Broadcom BCM4350C0 (`BCM2E7C`) via UART0 (`8086:9ce3`) at **`00:15.5`** |
+| **Wi-Fi** | Broadcom BCM4350 (`14e4:43a3`) at **`01:00.0`** |
+| **Camera** | Broadcom 720p FaceTime HD (`14e4:1570`) at **`02:00.0`** |
+| **Audio** | Intel Wildcat Point-LP HD Audio (`8086:9ca0`, SSID `8086:7270`) at **`00:1b.0`** · Cirrus Logic CS4208, SSID **`106b:6400`** |
+| **Boot ROM** | `481.0.0.0.0` |
+| **OS / Kernel** | First verified on **Omarchy 4.0.2** (`7.1.9`); re-verified on **Omarchy 4.6.2**, kernel **`7.3.10-6-omarchy`**, limine + UKI, LUKS + btrfs |
 
-First verified on **Omarchy 4.0.2**, kernel **7.1.9-arch1-2**, limine + UKI, LUKS root.
-Re-verified after every Omarchy upgrade since, most recently **Omarchy 4.6.0**, kernel
-**7.3.6-11-omarchy** (2026-12-07): all fixes survive upgrades untouched.
+> **Not for `MacBook9,1` (Early 2016) or `MacBook10,1` (2017).** Despite sharing the 12-inch
+> chassis, `MacBook8,1` (Broadwell-Y) differs in PCI layout, SPI controller, UART ACPI tables,
+> and CS4208 audio codec SSID:
+> - On `MacBook8,1`, `01:00.0` is **Wi-Fi** and `03:00.0` is the **NVMe SSD** (reversed vs `9,1`).
+> - `MacBook8,1` requires `initcall_blacklist=dw_pci_driver_init` and `mem_sleep_default=s2idle`.
+> - Audio codec SSID is **`106b:6400`** (not supported by `leifliddy/macbook12-audio-driver`).
 
-## Symptoms this fixes
+## Status on Omarchy 4.6.2
 
-- Built-in **keyboard and touchpad completely dead** — including at the LUKS passphrase prompt.
-- `dmesg` shows repeated `applespi ... spi_sync failed` / `-110` timeouts.
-- `/proc/bus/input/devices` has no `Apple SPI Touchpad`.
-- IRQ 21 (`0000:00:15.4`) stuck at 0 in `/proc/interrupts`.
-- Suspend wedges or fails to resume properly.
-- Keyboard backlight **stays lit for the whole suspend**.
+| Subsystem | Status | Notes |
+|---|---|---|
+| FaceTime HD camera | 📦 Works out of the box | `facetimehd-dkms` + firmware + hibernate unload guard |
+| Wi-Fi (BCM4350) | 📦 Works out of the box | Ensure [`conf/brcmfmac.conf`](conf/brcmfmac.conf) (`feature_disable=0x82000`) is present on older upgraded installs; 2015 firmware lacks WPA3/SAE |
+| **Built-in keyboard & touchpad** | ✅ **Fixed & verified** | [`conf/macbook81-spi-fix.conf`](conf/macbook81-spi-fix.conf) (`initcall_blacklist=dw_pci_driver_init`) |
+| **Suspend (`s2idle`)** | ✅ **Fixed & verified** | [`conf/macbook81-spi-fix.conf`](conf/macbook81-spi-fix.conf) (`mem_sleep_default=s2idle`); wakes on built-in keyboard |
+| **Keyboard backlight (sleep)** | ✅ **Fixed & verified** | [`conf/macbook81-kbd-backlight`](conf/macbook81-kbd-backlight) — verified across `s2idle` & S4 |
+| **NVMe suspend (`03:00.0`)** | ✅ **Fixed & verified** | [`conf/omarchy-nvme-suspend-fix.service`](conf/omarchy-nvme-suspend-fix.service) — retargets Omarchy's unit from Wi-Fi (`01:00.0`) to NVMe (`03:00.0`) |
+| **Hibernation (S4 `disk`)** | ✅ **Fixed & verified** | [`conf/omarchy-brcmfmac.conf`](conf/omarchy-brcmfmac.conf) — full S4 cycle verified; see [HIBERNATION-STATUS.md](HIBERNATION-STATUS.md) |
+| **Bluetooth (`BCM2E7C` / `hci0`)** | ✅ **Fixed & verified** | [`tools/bluetooth/install-bt-ssdc-uki.sh`](tools/bluetooth/install-bt-ssdc-uki.sh) + [`conf/bluetooth-restart.conf`](conf/bluetooth-restart.conf) — early-CPIO DSDT override in Limine UKI |
+| **Internal speakers (CS4208 `106b:6400`)** | ✅ **Fixed & verified** | Arch/Omarchy DKMS port of `thomas-shirley/macbook8.1-speaker-driver` + PipeWire priority `1005` + cold-boot/resume recovery — verified with headphones, internal mic, BT A2DP, `s2idle`, and S4; see [AUDIO-INVESTIGATION.md](AUDIO-INVESTIGATION.md) |
+| **Performance tuning** | ⚡ **Documented & applied** | AC `performance` / battery `balanced`, Hyprland compositing off, Chrome GPU rasterization + H.264, optional `lzo-rle` zram |
 
-## Root cause
+---
 
-- `applespi` binds fine to `spi-APP000D:00`, but the GSPI controller at `00:15.4` routes
-  transfers through the DesignWare DMA engine at `00:15.0` (`dw_dmac_pci`, **built into the
-  kernel**, not a module).
-- Those DMA transfers **never complete** → every SPI message times out → topcase is dead.
-- Blacklisting the DMA driver's initcall leaves **no DMA channel**, so `pxa2xx_spi` falls back
-  to **PIO**, which works.
-- Not an IRQ-routing problem, not the 6.12 VT-d regression — which is why `irqpoll`,
-  `irqfixup`, `pci=nomsi`, `acpi_osi=!Darwin` and `pcie_aspm=off` all failed for everyone.
+## 1. Built-in Keyboard, Touchpad & Suspend (`s2idle`)
 
-## The fix
+### Root Cause
+- `applespi` binds to `spi-APP000D:00`, but the GSPI controller at `00:15.4` routes transfers
+  through the DesignWare DMA engine at `00:15.0` (`dw_dmac_pci`, built into the kernel).
+- Those DMA transfers never complete → every SPI message times out with `-110` → keyboard and
+  touchpad are dead (including at the LUKS passphrase prompt).
+- Blacklisting `dw_pci_driver_init` leaves no DMA channel so `pxa2xx_spi` falls back to PIO,
+  which works. `mem_sleep_default=s2idle` makes suspend and built-in-keyboard wake reliable.
 
-Create `/etc/limine-entry-tool.d/macbook81-spi-fix.conf`:
+### The Fix
 
 ```sh
-KERNEL_CMDLINE[default]+=" initcall_blacklist=dw_pci_driver_init"   # keyboard + touchpad
-KERNEL_CMDLINE[default]+=" mem_sleep_default=s2idle"                # suspend
-```
-
-Then:
-
-```sh
-sudo limine-update   # rebuilds the UKI and /boot/limine.conf
+sudo install -m 0644 conf/macbook81-spi-fix.conf /etc/limine-entry-tool.d/macbook81-spi-fix.conf
+sudo limine-update
 sudo reboot
 ```
 
-- A ready-to-copy file with comments is in [`conf/macbook81-spi-fix.conf`](conf/macbook81-spi-fix.conf).
-- Keep an external USB keyboard plugged in through the first reboot, in case the fix doesn't take.
-- Omarchy's installer already writes `MODULES=(applespi spi_pxa2xx_platform spi_pxa2xx_pci)` to
-  `/etc/mkinitcpio.conf.d/macbook_spi_modules.conf`, so **no mkinitcpio change is needed** — this
-  is what gives you the keyboard at the LUKS prompt.
-- The drop-in is kernel-version-independent; the UKI is rebuilt automatically on kernel updates.
+- Keep an external USB keyboard plugged in through the first reboot in case the drop-in fails to
+  take.
+- Omarchy's installer already writes `/etc/mkinitcpio.conf.d/macbook_spi_modules.conf`
+  (`applespi spi_pxa2xx_platform spi_pxa2xx_pci`), giving you the keyboard at the LUKS prompt.
+- An agent skill for applying this safely is in
+  [`conf/skills/macbook81-spi-fix/SKILL.md`](conf/skills/macbook81-spi-fix/SKILL.md).
 
-## Keyboard backlight on suspend
+---
 
-The machine suspends correctly with the fix above, but the **keyboard backlight stays lit** the
-whole time. Two things have to both be missing for that, and here they are:
+## 2. Keyboard Backlight (Suspend & Hibernate)
 
-- `applespi` registers the backlight as an LED class device but never sets
-  **`LED_CORE_SUSPENDRESUME`**, and `applespi_suspend()` turns off only the caps-lock LED. Nothing
-  in the kernel zeroes the backlight.
-- Under `deep`/S3 the topcase would lose power and go dark as a side effect. Under **`s2idle`** —
-  which the fix above mandates — it stays powered. **This repo's own suspend fix is what makes the
-  problem visible**, which is why nobody upstream has hit it on this model.
+`applespi` registers `spi::kbd_backlight` without `LED_CORE_SUSPENDRESUME`, and
+`applespi_suspend()` clears only Caps Lock. Under `s2idle`, the topcase stays powered and the
+keyboard stays lit through suspend; under hibernate, brightness is not restored on wake.
 
-Omarchy has its own `keyboard-backlight` sleep hook, which looks like it would help and cannot:
-it only acts on `hibernate`, never `suspend`. On installs where it is present in
-`/usr/lib/systemd/system-sleep/` **and executable**, delete it once the hook below is installed —
-`systemd-sleep` runs all hooks **in parallel**, so the two race over the saved brightness value
-and a resume can come back dark. The hook below already covers its purpose.
-
-The fix saves and zeroes the level on the way down and restores it on the way up, reusing
-Omarchy's own `omarchy-brightness-keyboard`:
+Install [`conf/macbook81-kbd-backlight`](conf/macbook81-kbd-backlight) with mode `0755`, and
+remove Omarchy's stock hibernate-only `keyboard-backlight` hook if present so the two do not
+race in parallel:
 
 ```sh
-sudo install -m 0755 conf/macbook81-kbd-backlight /usr/lib/systemd/system-sleep/
+sudo install -m 0755 conf/macbook81-kbd-backlight /usr/lib/systemd/system-sleep/macbook81-kbd-backlight
+sudo rm -f /usr/lib/systemd/system-sleep/keyboard-backlight
 ```
 
-- Ready-to-copy file: [`conf/macbook81-kbd-backlight`](conf/macbook81-kbd-backlight).
-- **`install -m 0755`, never `cp`.** That mode bit is the entire reason Omarchy's own hook is inert.
-- No reboot needed. It takes effect on the next suspend.
-- It restores the level you had, not a fixed one. Suspend at 0 and it stays 0 on wake.
-- Rollback: `sudo rm /usr/lib/systemd/system-sleep/macbook81-kbd-backlight`.
-- It writes a brightness value and nothing else. It does **not** unbind `applespi` — see
-  [Do NOT](#do-not), which forbids a different hook entirely.
+- **No reboot needed.** Restores the pre-sleep brightness level (stays `0` if suspended at `0`).
+- Writes a brightness value only; never unbinds `applespi`, so wake-on-built-in-keyboard stays intact.
 
-Two implementation details make this reliable on this driver rather than merely likely:
-`applespi_suspend()` calls `applespi_drain_writes()`, so the zero queued by `pre` is flushed to the
-hardware before the freeze; and `applespi_resume()` resets `have_bl_level = 0`, clearing the
-redundant-write cache so the `post` restore actually reaches the hardware instead of being dropped
-as a no-op.
+---
 
-## Agent skill
+## 3. NVMe Suspend Fix (`03:00.0` vs `01:00.0`)
 
-An agent skill is included for applying this in a controlled way:
-[`conf/skills/macbook81-spi-fix/SKILL.md`](conf/skills/macbook81-spi-fix/SKILL.md).
+Omarchy's installer enables `/etc/systemd/system/omarchy-nvme-suspend-fix.service` targeting
+`0000\:01\:00.0`. On `MacBook8,1`, **`01:00.0` is the Broadcom Wi-Fi card**, while the **Apple
+S1X NVMe SSD** is at **`03:00.0`** (and the escaped colons also emit a systemd warning on every
+boot/reload).
 
-- **Verify → confirm → apply → hand off the reboot.** It never reboots the machine itself.
-- **Hard-gated on `MacBook8,1`** and on limine being present; refuses to run on anything else, and
-  will not improvise a GRUB or systemd-boot variant.
-- Reads current state first and stops if the fix is already applied.
-- Requires **explicit confirmation** before writing, and checks the parameters actually reached
-  `/boot/limine.conf` before telling you to reboot.
-- **Wi-Fi, audio and hibernation are out of scope** by design.
-- `.claude/skills/macbook81-spi-fix` is a symlink to it, so Claude Code picks it up automatically
-  when this repo is cloned. To make it available system-wide, copy the real directory —
-  `cp -r conf/skills/macbook81-spi-fix ~/.claude/skills/` — not the symlink.
+Replace it with [`conf/omarchy-nvme-suspend-fix.service`](conf/omarchy-nvme-suspend-fix.service):
+
+```sh
+sudo install -m 0644 conf/omarchy-nvme-suspend-fix.service /etc/systemd/system/omarchy-nvme-suspend-fix.service
+sudo systemctl daemon-reload
+sudo systemctl restart omarchy-nvme-suspend-fix.service
+# Restore Wi-Fi d3cold_allowed=1 immediately (also clean on next boot):
+echo 1 | sudo tee /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed >/dev/null
+```
+
+Verify:
+```sh
+cat /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed   # 1 (Wi-Fi)
+cat /sys/bus/pci/devices/0000:03:00.0/d3cold_allowed   # 0 (NVMe)
+```
+
+---
+
+## 4. Hibernation (S4 `disk`)
+
+Omarchy 4.6.2 sets up the hibernation swapfile, Limine `resume=` / `resume_offset=`, initramfs
+`resume` hook, and the `facetimehd` hibernate guard automatically — **and** ships
+`/usr/bin/omarchy-system-sleep-brcmfmac` to unload Broadcom Wi-Fi (`brcmfmac` + `brcmfmac_wcc`)
+before hibernating, because restoring an image saved with `brcmfmac` loaded crashes/resets after
+LUKS unlock. Upstream currently gates that drop-in to `MacBookPro12,1`.
+
+Installing [`conf/omarchy-brcmfmac.conf`](conf/omarchy-brcmfmac.conf) fixes full S4 hibernation on
+`MacBook8,1` as well:
+
+```sh
+for unit in systemd-hibernate systemd-hybrid-sleep systemd-suspend-then-hibernate; do
+  sudo install -Dm644 conf/omarchy-brcmfmac.conf \
+    "/etc/systemd/system/$unit.service.d/omarchy-brcmfmac.conf"
+done
+sudo systemctl daemon-reload
+```
+
+- Keep the exact `omarchy-brcmfmac.conf` filename so a future Omarchy update overwrites it
+  cleanly instead of running `omarchy-system-sleep-brcmfmac pre` twice.
+- If you previously installed [`conf/90-macbook81-critical-poweroff.conf`](conf/90-macbook81-critical-poweroff.conf)
+  as a critical-battery safeguard, you can remove it once you have verified a clean `systemctl hibernate`
+  cycle on your machine (`sudo rm -f /etc/UPower/UPower.conf.d/90-macbook81-critical-poweroff.conf && sudo systemctl restart upower`).
+- Full history, earlier findings, and dry-run test ladder: **[HIBERNATION-STATUS.md](HIBERNATION-STATUS.md)**.
+
+---
+
+## 5. Bluetooth (`BCM2E7C` / `hci0`)
+
+### Root Cause
+On `MacBook8,1`, UART0 (`\_SB.PCI0.URT0`, PCI `00:15.5`) declares **two** ACPI serdev slaves:
+`URT0.SSDC` (`apple-uart-ssdc`, an Apple debug port with no Linux driver) and `URT0.BLTH`
+(`BCM2E7C`, the real Broadcom Bluetooth chip). Linux `serdev` permits only one slave per UART,
+claims `SSDC` first, and rejects `BCM2E7C` with `-EBUSY` — leaving no `hci0` adapter at all.
+
+Mainline `hci_uart` already supports `BCM2E7C` and Apple EFI pre-loads the `BCM4350C0` firmware
+(`build 1523`), so no out-of-tree Bluetooth kernel driver is needed — only disabling `SSDC` in
+ACPI.
+
+### The Fix (Limine + UKI)
+
+[`tools/bluetooth/install-bt-ssdc-uki.sh`](tools/bluetooth/install-bt-ssdc-uki.sh) dumps the live
+DSDT + SSDTs, patches `Device (SSDC)` `_STA` → `Return (Zero)`, bumps the OEM Revision, compiles
+`dsdt.aml`, and installs a `mkinitcpio` `add_file_early` hook (`/etc/initcpio/install/acpi_override`)
+so `dsdt.aml` is bundled into the uncompressed early CPIO of every Limine UKI automatically:
+
+```sh
+sudo pacman -S --needed acpica
+sudo bash tools/bluetooth/install-bt-ssdc-uki.sh
+sudo install -Dm644 conf/bluetooth-restart.conf /etc/systemd/system/bluetooth.service.d/restart-on-failure.conf
+sudo systemctl daemon-reload
+sudo reboot
+```
+
+- `conf/bluetooth-restart.conf` adds `Restart=on-failure` to `bluetooth.service` so `bluetoothd`
+  auto-recovers if BlueZ hits an A2DP race while PipeWire restarts on resume.
+- Verify after reboot: `sudo bash tools/bluetooth/install-bt-ssdc-uki.sh --diagnose` (expect
+  taint bit 8 set, `serial0-0` → `\_SB_.PCI0.URT0.BLTH`, `hci0` listed in `/sys/class/bluetooth`
+  and `rfkill list`).
+- Rollback: `sudo bash tools/bluetooth/install-bt-ssdc-uki.sh --uninstall && sudo reboot`.
+
+---
+
+## 6. Internal Speakers (Cirrus Logic CS4208, SSID `106b:6400`)
+
+Unlike `MacBook9,1` (`106b:6500`, handled by `leifliddy/macbook12-audio-driver`), `MacBook8,1`'s
+CS4208 (`106b:6400`) drives four class-D speaker amps over a 4-channel TDM stream (`0x0a` → `0x1d`)
+and latches a PLL clock fault (`coef 0x1f = 0x400`) on normal HDA controller reset or codec init.
+
+Verified working on Omarchy 4.6.2 (`7.3.10-6-omarchy`) using
+[`thomas-shirley/macbook8.1-speaker-driver`](https://github.com/thomas-shirley/macbook8.1-speaker-driver)
+with Arch/Omarchy adaptations (persistent `/usr/src/macbook12-audio-0.1` DKMS tree, `curl` +
+tarball cache instead of `wget`, `limine-update` instead of `update-initramfs`):
+
+- **PipeWire priority polish:** move `priority.session = 1005` into `capture.props` of
+  `~/.config/pipewire/pipewire.conf.d/51-macbook81-speaker.conf` so the priority ladder is
+  `MacBook_Speaker_Raw (712)` < `Headphones (1000)` < **`MacBook Speaker EQ (1005)`** <
+  **`Bluetooth A2DP (1010)`**, and clear `default.configured.audio.sink` (instead of pinning
+  speakers) in `mb81-jack-switch` and `mb81-resume-recover`. That makes cold boots default to
+  speakers while still auto-switching to Bluetooth whenever connected.
+- **Muted EFI startup chime recovery:** if Apple's EFI startup chime is muted in NVRAM, install
+  [`tools/audio/mb81-boot-recover`](tools/audio/mb81-boot-recover) and
+  [`tools/audio/mb81-boot-recover.service`](tools/audio/mb81-boot-recover.service) so
+  `efi_recover.py` runs once before login (`Before=display-manager.service`), making internal
+  speakers play immediately on cold boot as well as after `s2idle` and S4 resume.
+- **Internal microphone & headphones:** both verified working alongside speakers (including
+  push-to-talk dictation).
+
+Full architecture, Arch/Omarchy installation steps, and rollback: **[AUDIO-INVESTIGATION.md](AUDIO-INVESTIGATION.md)**.
+
+---
+
+## 7. Wi-Fi Notes
+
+- Omarchy 4.6.2 sets `options brcmfmac feature_disable=0x82000` in `/etc/modprobe.d/brcmfmac.conf`
+  so `wpa_supplicant` handles the WPA 4-way handshake in software. Older installs upgraded from
+  Omarchy 4.0.x may be missing this file; install [`conf/brcmfmac.conf`](conf/brcmfmac.conf) if
+  absent:
+  ```sh
+  sudo install -m 0644 conf/brcmfmac.conf /etc/modprobe.d/brcmfmac.conf
+  ```
+- **WPA3/SAE limitation:** the BCM4350's 2015 firmware (`7.35.180.133`) cannot associate with
+  WPA3/SAE (and some WPA2/WPA3 transition APs fail with `CTRL-EVENT-ASSOC-REJECT ... status_code=16`
+  before the 4-way handshake, presenting as a rejected password). If a router fails even with
+  `feature_disable=0x82000`, set that SSID to **WPA2-Personal** (PMF disabled).
+
+---
+
+## 8. Performance Tuning (Core M-5Y31 + HD 5300 on 2304×1440)
+
+The `MacBook8,1` is a fanless 4.5W dual-core Broadwell-Y (`Core M-5Y31`, 24-EU `HD Graphics 5300`,
+8 GB RAM) driving a 2304×1440 Retina panel (integer scale `2`). Five targeted tweaks make desktop
+and browser usage noticeably snappier:
+
+1. **Power profiles per power source (native Omarchy):**
+   `power-saver` (`EPP=power`) holds Core M clocks near ~500–700 MHz even when cool (`thermald`
+   already manages heat safely):
+   ```sh
+   omarchy powerprofiles set ac performance
+   omarchy powerprofiles set battery balanced
+   ```
+
+2. **Cut Hyprland per-window GPU compositing overhead:**
+   In `~/.config/hypr/looknfeel.lua` (back up first, then `hyprctl reload && hyprctl configerrors`):
+   ```lua
+   hl.config({
+     decoration = { rounding = 0 },
+     animations = { enabled = false },
+   })
+   -- Disable Omarchy's 0.985/0.96 default-opacity alpha blend pass
+   o.window(".*", { opacity = "1 1" })
+   ```
+   And in `~/.config/omarchy/shell.json`, raise `idle.screensaver` to `300` (matching `idle.lock`)
+   to prevent the terminal screensaver animation from burning CPU while idle.
+
+3. **Chrome GPU rasterization + Broadwell H.264 video + Memory Saver:**
+   Omarchy runs Chrome on native Wayland with `intel-media-driver` (`iHD`, supports Broadwell
+   Gen8 H.264 decode). Append GPU rasterization and zero-copy to `~/.config/chrome-flags.conf`
+   (restart Chrome to apply):
+   ```
+   --enable-gpu-rasterization
+   --enable-zero-copy
+   --ignore-gpu-blocklist
+   ```
+   - **YouTube / web video:** Intel HD 5300 hardware-decodes **H.264**, not VP9 or AV1. Install
+     the **enhanced-h264ify** Chrome extension and block **AV1** + **VP9** (and optionally 60fps)
+     so video stays on hardware H.264.
+   - **Chrome Memory Saver:** Omarchy 4.6.2 enables Memory Saver (`Balanced`) via
+     `/etc/opt/chrome/policies/managed/omarchy-low-memory.json` (`MemorySaverModeSavings: 1`).
+
+4. **Optional — lower-latency `lzo-rle` zram compression:**
+   Omarchy's `95-omarchy-low-memory.conf` uses `zstd` on ≤16 GiB machines. Switching to `lzo-rle`
+   cuts swap CPU latency several-fold on the dual-core Broadwell-Y:
+   ```sh
+   sudo install -Dm644 conf/96-macbook81-zram.conf /etc/systemd/zram-generator.conf.d/96-macbook81-zram.conf
+   ```
+   *(Takes effect after reboot. Rollback: `sudo rm /etc/systemd/zram-generator.conf.d/96-macbook81-zram.conf`.)*
+
+---
 
 ## Verify
 
 ```sh
 grep -o 'initcall_blacklist=dw_pci_driver_init' /proc/cmdline    # present
-sudo dmesg | grep pxa2xx        # "no DMA channels available, using PIO"
-sudo dmesg | grep applespi      # "modeswitch done."
+grep -o 'mem_sleep_default=s2idle' /proc/cmdline                 # present
+sudo dmesg | grep pxa2xx                                         # "no DMA channels available, using PIO"
 grep -c 'Apple SPI' /proc/bus/input/devices                      # 2 (Keyboard + Touchpad)
 cat /sys/power/mem_sleep                                         # [s2idle] deep
-ls -l /usr/lib/systemd/system-sleep/macbook81-kbd-backlight      # mode must be 0755
+ls -l /usr/lib/systemd/system-sleep/macbook81-kbd-backlight      # -rwxr-xr-x (0755)
+cat /sys/bus/pci/devices/0000:03:00.0/d3cold_allowed             # 0 (NVMe)
+cat /sys/bus/pci/devices/0000:01:00.0/d3cold_allowed             # 1 (Wi-Fi)
+cat /sys/block/zram0/comp_algorithm                              # [lzo-rle] ...
+cat /sys/bus/serial/devices/serial0-0/firmware_node/path         # \_SB_.PCI0.URT0.BLTH
+ls /sys/class/bluetooth                                          # hci0
+modinfo -n snd-hda-intel snd-hda-codec-cs420x snd-hda-codec-generic # .../updates/dkms/...
 ```
 
-Plus, by hand: type on the built-in keyboard, move the touchpad, `systemctl suspend` and wake it
-with the **built-in** keyboard, and close/open the lid. The keyboard backlight should go dark
-as the machine suspends and come back at the level you left it.
+> Wake-evidence gotcha: on a **successful** built-in-keyboard wake,
+> `/sys/bus/spi/devices/spi-APP000D:00/power/wakeup_count` stays **`0`** because `applespi` never
+> calls `pm_wakeup_event()`. Check `/sys/power/pm_wakeup_irq` instead — **`9`** (ACPI SCI via
+> GPE `0x1C`) is the expected signature.
 
-> One gotcha reading the wake evidence: on a **successful** wake from the built-in keyboard,
-> `/sys/bus/spi/devices/spi-APP000D:00/power/wakeup_count` stays **`0`**. `applespi` never calls
-> `pm_wakeup_event()`, so the wake isn't attributed to the SPI device. Check
-> `/sys/power/pm_wakeup_irq` instead — **`9`** (the ACPI SCI) is the correct signature, because
-> the topcase signals via **ACPI GPE 0x1C**, not a Linux IRQ. Don't read `0` as failure.
+---
 
 ## Do NOT
 
-- ❌ **Do not install the detach-on-suspend `system-sleep` hook** that the upstream gist
-  recommends (`modprobe -r applespi` + unbind `00:15.4` before suspend). Tested here: it
-  **breaks wake-on-built-in-keyboard**, because a device with no driver bound can't raise a wake
-  event — only an external USB keyboard could wake the machine. The wedge it exists to prevent
-  does not occur on this model. This bans *unbinding*, not sleep hooks as a category — the
-  backlight hook above writes a brightness value and touches no driver binding, so it is safe.
-- ❌ **Do not use `mem_sleep_default=deep`.** The claim that S3 is required here was never
-  substantiated; `s2idle` works.
-- ❌ **Do not install `macbook12-spi-driver-dkms`.** The in-tree `applespi` is what loads. The
-  DKMS package is inert and just fails to build noisily.
-- ❌ **Do not install `broadcom-sta` / `broadcom-wl`** for the Wi-Fi. Wrong driver family (see below).
+- ❌ **Do not install a detach-on-suspend `system-sleep` hook** (`modprobe -r applespi` + unbind
+  `00:15.4`). It **breaks wake-on-built-in-keyboard**; only the brightness-only backlight hook
+  above is safe.
+- ❌ **Do not use `mem_sleep_default=deep`.** `s2idle` is required on `MacBook8,1`.
+- ❌ **Do not install `macbook12-spi-driver-dkms`.** The in-tree `applespi` driver is what loads.
+- ❌ **Do not install `broadcom-sta` / `broadcom-wl`.** BCM4350 uses in-tree `brcmfmac`.
+- ❌ **Do not install `leifliddy/macbook12-audio-driver`** — it targets `MacBook9,1`/`10,1`
+  (`106b:6500`/`6600`), not `MacBook8,1` (`106b:6400`).
+- ❌ **Do not leave both `keyboard-backlight` and `macbook81-kbd-backlight` executable** in
+  `/usr/lib/systemd/system-sleep/` — they run in parallel and race on hibernate.
 
-## Open issue: audio
-
-**No sound from the internal speakers.** Not fixed here. Headphones work.
-
-The speakers are four MAX98357 class-D amps on a 4-channel TDM stream — digital converter `0x0a`
-→ pin `0x1d`, **not** the analog DACs. Mainline `patch_cirrus` has no quirk for codec SSID
-`106b:6400`, so the HDA parser finds no usable speaker path and routes everything to the
-headphone jack. There is no kernel-parameter fix; it needs an out-of-tree codec module.
-
-Full diagnosis, the three known-working community drivers, and the plan:
-**[AUDIO-INVESTIGATION.md](AUDIO-INVESTIGATION.md)**.
-
-> Note for anyone applying one of those drivers: reports say suspend kills the speakers until
-> reboot. That collides with the `s2idle` fix above, so test suspend as part of the acceptance
-> criteria, not afterwards.
-
-## Critical battery: power off, don't hibernate
-
-Since Omarchy 4.0.6 hibernation is set up by default, so UPower's `CriticalPowerAction=Auto`
-resolves to a hibernate variant — which does not work on this model (next section). At critical
-battery the machine then tries to hibernate instead of shutting down cleanly.
-
-```sh
-sudo install -Dm644 conf/90-macbook81-critical-poweroff.conf /etc/UPower/UPower.conf.d/90-macbook81-critical-poweroff.conf
-sudo systemctl restart upower
-```
-
-Check: `gdbus call --system -d org.freedesktop.UPower -o /org/freedesktop/UPower -m org.freedesktop.UPower.GetCriticalAction`
-should print `('PowerOff',)`.
-
-## Open issue: hibernation
-
-Suspend (s2idle) is solid. **Hibernate does not work on this model** and is not fixed here.
-
-- **Do not use System menu → Hibernate.** Omarchy shows it because its availability check passes;
-  it still costs you the session.
-- What works (kernel 7.3.6): freezing, device suspend, and writing the image and reading it back.
-- What fails: **resuming from the image at the next boot** — it loads, the screen stays black,
-  and the machine resets itself. The driver at fault is not yet identified.
-- Omarchy 4.6.0 also installs the `facetimehd` camera driver, which deadlocks the hibernation
-  freeze unless unloaded first. Omarchy guards its own systemd units; manual tests must do it.
-- Full write-up, corrections to earlier conclusions, the traps, and a safe test ladder in
-  [`tools/hibernate/`](tools/hibernate/): **[HIBERNATION-STATUS.md](HIBERNATION-STATUS.md)**.
-  PRs welcome.
-
-## Wi-Fi
-
-Wi-Fi works out of the box on Omarchy — no driver work needed. One limitation:
-
-- The BCM4350's firmware (`7.35.180.133`, dated **Nov 2015**) **cannot associate with WPA3/SAE**,
-  including **WPA2/WPA3 transition mode**. There is no newer firmware.
-- It presents as *"the password is rejected"* — but the password is never tested. Association
-  fails before the 4-way handshake and NetworkManager just re-asks for secrets.
-- Tell them apart in the log: a real bad password reaches `Associated with <bssid>` and then
-  `4-Way Handshake failed`. WPA3 never reaches `Associated with` at all — you get
-  `CTRL-EVENT-ASSOC-REJECT bssid=00:00:00:00:00:00 status_code=16`.
-- **Fix is router-side only:** set the SSID to **WPA2-Personal** (PMF `Disable`). No driver
-  option works — verified including `feature_disable=0x7FFFFFFF`, i.e. every feature bit off.
+---
 
 ## Credits
 
-- Root cause diagnosed by **matthiasjg**, independently confirmed by **jpumfrey**, in
+- SPI DMA root cause diagnosed by **matthiasjg**, confirmed by **jpumfrey**, in
   [basecamp/omarchy#1954](https://github.com/basecamp/omarchy/issues/1954).
-- This repo adds the suspend finding (the upstream detach hook is harmful), the
-  keyboard-backlight-on-suspend fix and its root cause, the hibernation investigation and test
-  tooling, the critical-battery fix, the
-  Wi-Fi/WPA3 limitation, and a SKILL for agents.
+- Bluetooth `URT0.SSDC` ACPI serdev root cause & DSDT patching approach by **thomas-shirley**
+  ([`thomas-shirley/macbook8.1-bt-ssdc-fix`](https://github.com/thomas-shirley/macbook8.1-bt-ssdc-fix)),
+  adapted here for Arch `mkinitcpio` + Limine UKI.
+- CS4208 (`106b:6400`) internal speaker driver by **thomas-shirley**
+  ([`thomas-shirley/macbook8.1-speaker-driver`](https://github.com/thomas-shirley/macbook8.1-speaker-driver)),
+  building on **Shawn3DB**, **davidjo** (`snd_hda_macbookpro`), and **leifliddy** (`macbook12-audio-driver`).
+- `omarchy-system-sleep-brcmfmac` hibernate guard by **Omarchy** (extended here from
+  `MacBookPro12,1` to `MacBook8,1`).
 
 ## Licence
 

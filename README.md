@@ -320,6 +320,10 @@ untouched):
      macbook81-camera off      # unload and allow camera PCI sleep
      macbook81-camera status   # check loaded state and PCI power state
      ```
+   - **Optional top-bar toggle plugin:** [`tools/camera-plugin/install.sh`](tools/camera-plugin/install.sh)
+     installs a passwordless Omarchy bar toggle widget placed directly to the right of the Clock
+     (`centerEnd`), with a dimmed slashed camera icon when off and a highlighted camera icon when
+     on (auto-detects PCI `14e4:1570`, so it also works on `MacBook9,1`).
    Compatible with Omarchy's `omarchy-system-sleep-facetimehd` hibernate guard.
 
 6. **Automatic Wi-Fi power saving on battery (~0.3–0.6 W battery saved):**

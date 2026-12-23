@@ -1,0 +1,6 @@
+[Unit]
+Description=Enable FaceTime HD camera (load facetimehd)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/facetimehd-camera on

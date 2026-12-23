@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "__USER__.facetime-camera",
+  "name": "FaceTime HD Camera",
+  "version": "1.0.0",
+  "author": "__USER__",
+  "description": "Toggle the FaceTime HD webcam driver on demand",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "FaceTime HD Camera",
+    "description": "Toggle the FaceTime HD webcam driver on demand",
+    "category": "Hardware",
+    "allowMultiple": false,
+    "defaultSection": "centerEnd"
+  }
+}
